@@ -13,7 +13,7 @@ import { signApproval, publish, listPrompts } from './routes/approvals.js';
 import { listMessages, postMessage, askAgent } from './routes/chat.js';
 import { listSubmissions, submitWork, recheck, getRepo, setRepo } from './routes/submissions.js';
 import { getReminders, ack } from './routes/reminders.js';
-import { startRound, listRounds } from './routes/rounds.js';
+import { startRound, listRounds, restoreRound } from './routes/rounds.js';
 import { startSubmissionPolling } from './poll.js';
 
 const JSON_LIMIT = 1_000_000;
@@ -74,6 +74,7 @@ add('PATCH', '/api/groups/:gid/repo', setRepo);
 /* rounds */
 add('POST', '/api/groups/:gid/rounds', startRound);
 add('GET', '/api/groups/:gid/rounds', listRounds);
+add('POST', '/api/groups/:gid/rounds/:rnum/restore', restoreRound);
 
 /* reminders */
 add('GET', '/api/groups/:gid/reminders', getReminders);
@@ -112,7 +113,7 @@ async function handleApi(req, res, pathname) {
     const params = {};
     route.keys.forEach((k, i) => { params[k] = decodeURIComponent(m[i + 1]); });
     req.params = params;
-    await route.handler(req, res, params.gid, params.tid || params.mid || params.sid);
+    await route.handler(req, res, params.gid, params.tid || params.mid || params.sid || params.rnum);
     return true;
   }
   return false;

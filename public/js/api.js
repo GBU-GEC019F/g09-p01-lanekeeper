@@ -44,6 +44,7 @@ export const api = {
   split: gid => request('POST', `/api/groups/${gid}/split`),
   startRound: (gid, payload) => request('POST', `/api/groups/${gid}/rounds`, payload),
   listRounds: gid => request('GET', `/api/groups/${gid}/rounds`),
+  restoreRound: (gid, rnum) => request('POST', `/api/groups/${gid}/rounds/${encodeURIComponent(rnum)}/restore`, {}),
 
   createTask: (gid, payload) => request('POST', `/api/groups/${gid}/tasks`, payload),
   patchTask: (gid, tid, payload) => request('PATCH', `/api/groups/${gid}/tasks/${tid}`, payload),

@@ -207,6 +207,22 @@ async function main() {
     `tasks=${round2.data?.snapshot?.tasks?.length}, status=${round2.data?.snapshot?.project?.status}`
   );
 
+  // Only the leader can restore an archived round; restoring round 1 brings back published state and tasks
+  const memberRestore = await main.memberB.post(`/api/groups/${gid}/rounds/1/restore`, {});
+  ok('non-leader cannot restore archived round', memberRestore.status === 403, `got ${memberRestore.status}`);
+
+  const restored1 = await leader.post(`/api/groups/${gid}/rounds/1/restore`, {});
+  ok(
+    'leader restores round 1 with published state, version, and assigned tasks',
+    restored1.status === 200
+      && restored1.data?.rounds?.length === 0
+      && restored1.data?.snapshot?.project?.status === 'published'
+      && restored1.data?.snapshot?.project?.promptVersion === publish.data?.version
+      && restored1.data?.snapshot?.tasks?.length === 3
+      && restored1.data.snapshot.tasks.every(t => Boolean(t.ownerId)),
+    `status=${restored1.status}, rounds=${restored1.data?.rounds?.length}, project=${restored1.data?.snapshot?.project?.status}, version=${restored1.data?.snapshot?.project?.promptVersion}, tasks=${restored1.data?.snapshot?.tasks?.length}`
+  );
+
   // Creating a group without brief succeeds and splits according to planSize
   const noBriefGroup = await leader.post('/api/groups', { name: '无文本要求小组', deadline, planSize: 3, repo: '' });
   ok(

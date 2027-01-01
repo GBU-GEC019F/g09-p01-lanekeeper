@@ -1,6 +1,6 @@
 import { db, newId } from '../db.js';
 import { requireUser } from '../auth.js';
-import { bad, conflict, sendJson, readJson } from '../lib/http.js';
+import { bad, conflict, notFound, sendJson, readJson } from '../lib/http.js';
 import { groupOf, leaderCheck, snapshot, validateBrief, validateDeadline } from '../model.js';
 import { splitBrief } from '../splitter.js';
 
@@ -43,6 +43,8 @@ export async function startRound(req, res, groupId) {
     const archived = {
       number: rounds.length + 1,
       archivedAt: now,
+      status: g.status,
+      planSize: g.planSize,
       repo: g.repo || '',
       brief: g.brief || '',
       deadline: g.deadline || null,
@@ -127,4 +129,87 @@ export async function listRounds(req, res, groupId) {
   const user = requireUser(req);
   const { group } = groupOf(user, groupId);
   sendJson(res, 200, { rounds: Array.isArray(group.rounds) ? group.rounds : [] });
+}
+
+/** POST /api/groups/:gid/rounds/:rnum/restore — 组长一键回退到已归档的某一轮。 */
+export async function restoreRound(req, res, groupId, roundParam) {
+  const user = requireUser(req);
+  const { group } = groupOf(user, groupId);
+  leaderCheck(user, group);
+
+  const targetNumber = Number.parseInt(String(roundParam ?? req.params?.rnum ?? ''), 10);
+  if (!Number.isFinite(targetNumber) || targetNumber < 1) {
+    throw bad('轮次编号不对', 'bad_round');
+  }
+
+  const { savedGroup, target } = await db.updateGroups(groups => {
+    const g = groups.find(x => x.id === group.id);
+    if (!g) throw conflict('小组不存在', 'group_missing');
+    const rounds = Array.isArray(g.rounds) ? g.rounds : [];
+    const idx = rounds.findIndex(r => Number(r.number) === targetNumber);
+    if (idx < 0) throw notFound('找不到这一轮归档记录');
+
+    const chosen = structuredClone(rounds[idx]);
+    g.rounds = rounds.slice(0, idx);
+    g.repo = chosen.repo || '';
+    g.brief = chosen.brief || '';
+    g.deadline = chosen.deadline || null;
+    g.promptVersion = chosen.promptVersion || null;
+    g.publishedAt = chosen.publishedAt || null;
+    g.promptContract = chosen.promptContract || null;
+    g.mergeDoc = chosen.mergeDoc || null;
+    g.planSize = chosen.planSize || (Array.isArray(chosen.tasks) && chosen.tasks.length ? chosen.tasks.length : g.planSize);
+    g.status = chosen.status || ((chosen.publishedAt || chosen.promptVersion) ? 'published' : 'planning');
+    return { savedGroup: g, target: chosen };
+  });
+
+  const memberIds = new Set(db.membersOf(group.id).map(m => m.id));
+  const restoredTasks = (Array.isArray(target.tasks) ? target.tasks : []).map((t, i) => {
+    const item = structuredClone(t);
+    item.groupId = group.id;
+    item.order = typeof item.order === 'number' ? item.order : i;
+    if (item.ownerId && !memberIds.has(item.ownerId)) item.ownerId = null;
+    return item;
+  });
+  const restoredSubmissions = (Array.isArray(target.submissions) ? target.submissions : []).map(s => {
+    const item = structuredClone(s);
+    item.groupId = group.id;
+    return item;
+  });
+  const restoredSigned = (Array.isArray(target.approvals?.signed) ? target.approvals.signed : [])
+    .filter(id => memberIds.has(id));
+
+  await db.updateTasks(tasks => {
+    for (let i = tasks.length - 1; i >= 0; i--) {
+      if (tasks[i].groupId === group.id) tasks.splice(i, 1);
+    }
+    for (const t of restoredTasks) tasks.push(t);
+  });
+  await db.updateSubmissions(submissions => {
+    for (let i = submissions.length - 1; i >= 0; i--) {
+      if (submissions[i].groupId === group.id) submissions.splice(i, 1);
+    }
+    for (const s of restoredSubmissions) submissions.push(s);
+  });
+  await db.updateApprovals(approvals => {
+    approvals[group.id] = {
+      signed: restoredSigned,
+      updatedAt: target.approvals?.updatedAt || new Date().toISOString()
+    };
+  });
+
+  const now = new Date().toISOString();
+  await db.saveMessages([
+    ...db.messages(),
+    {
+      id: newId('msg'),
+      groupId: group.id,
+      userId: 'agent',
+      authorName: '管家',
+      text: `已回退到第 ${target.number} 轮（仓库「${target.repo || '未设置'}」），已恢复 ${restoredTasks.length} 份任务与 ${restoredSubmissions.length} 份提交记录。`,
+      createdAt: now
+    }
+  ]);
+
+  sendJson(res, 200, { restoredRound: target.number, rounds: savedGroup.rounds, snapshot: snapshot(user, group.id) });
 }

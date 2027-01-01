@@ -140,12 +140,34 @@ export function openModal({ title, sub = '', body, actions = [], onClose }) {
   if (typeof body === 'string') bodyEl.innerHTML = body;
   else if (body) bodyEl.append(body);
   const foot = dialog.querySelector('.modal-foot');
+  const actionBtns = [];
   for (const a of actions) {
     const b = document.createElement('button');
     b.className = `btn ${a.kind || ''}`;
     b.type = 'button';
     b.textContent = a.label;
-    b.addEventListener('click', () => a.onClick?.({ dialog, close }));
+    b.addEventListener('click', async () => {
+      if (b.dataset.busy === '1') return;
+      const ret = a.onClick?.({ dialog, close, button: b });
+      if (ret && typeof ret.then === 'function') {
+        const prev = b.textContent;
+        b.dataset.busy = '1';
+        b.classList.add('is-busy');
+        b.textContent = a.busyLabel || `${a.label}中…`;
+        for (const other of actionBtns) other.disabled = true;
+        try {
+          await ret;
+        } finally {
+          delete b.dataset.busy;
+          b.classList.remove('is-busy');
+          if (dialog.isConnected) {
+            b.textContent = prev;
+            for (const other of actionBtns) other.disabled = false;
+          }
+        }
+      }
+    });
+    actionBtns.push(b);
     foot.append(b);
   }
   const close = () => {
@@ -158,6 +180,40 @@ export function openModal({ title, sub = '', body, actions = [], onClose }) {
   root.append(dialog);
   dialog.showModal();
   return { dialog, close, body: bodyEl };
+}
+
+export async function withButtonBusy(btn, busyLabel, fn) {
+  if (!btn) return fn();
+  if (btn.dataset?.busy === '1') return null;
+  const prevHtml = btn.innerHTML;
+  const prevDisabled = Boolean(btn.disabled);
+  if (btn.dataset) btn.dataset.busy = '1';
+  btn.disabled = true;
+  btn.classList?.add('is-busy');
+  if (busyLabel) btn.textContent = busyLabel;
+  try {
+    return await fn();
+  } finally {
+    if (btn.dataset) delete btn.dataset.busy;
+    btn.classList?.remove('is-busy');
+    if (btn.isConnected !== false) {
+      btn.innerHTML = prevHtml;
+      btn.disabled = prevDisabled;
+    }
+  }
+}
+
+export function flashButtonDone(btn, doneLabel = '✓ 已复制', ms = 1200) {
+  if (!btn || btn.dataset?.busy === '1') return;
+  const prevHtml = btn.innerHTML;
+  btn.classList?.add('is-done');
+  btn.textContent = doneLabel;
+  setTimeout(() => {
+    if (btn.isConnected !== false && btn.dataset?.busy !== '1') {
+      btn.classList?.remove('is-done');
+      btn.innerHTML = prevHtml;
+    }
+  }, ms);
 }
 
 export function confirmModal({ title, message, confirmLabel = '确定', danger = false }) {

@@ -1,5 +1,5 @@
 import { api, ApiError } from './api.js';
-import { esc, icon, raw, toast, copy, openModal, confirmModal } from './ui.js';
+import { esc, icon, raw, toast, copy, openModal, confirmModal, withButtonBusy, flashButtonDone } from './ui.js';
 import { store, set, setSnap, toggleTask, rerender, mergeGroupMessages } from './store.js';
 import { chatSession } from './chat-session.js';
 import { createChatDelivery } from './chat-delivery.js';
@@ -21,6 +21,7 @@ let roundsCache = [];
 let roundsCacheGroupId = null;
 /** 已为哪个小组发起过「既往轮次」请求；同一小组只请求一次，切换小组后重新请求。 */
 let roundsRequestedFor = null;
+let tasksFlashAt = 0;
 
 export async function loadRounds(gid) {
   try {
@@ -99,7 +100,7 @@ export function boardView(snap) {
             <li>${missing} 人全部确认后，组长点「发布分工」，任务锁定并生成每人的提示词。</li>
           </ol>
         </div>
-        <button class="btn action sm" data-go="team">去补成员</button>
+        <button class="btn action sm" type="button" data-go="team">去补成员 →</button>
       </div>`
     : '';
 
@@ -169,7 +170,7 @@ export function boardView(snap) {
             <span class="small muted">${summaryHint}</span>
           </div>
           ${published
-            ? `<button class="btn sm" data-action="go-submissions">${icon('commit', 12)}看提交检查</button>`
+            ? `<button class="btn sm" type="button" data-action="go-submissions">${icon('commit', 12)}看提交检查 →</button>`
             : canActuallyPublish
               ? '<span class="small strong" style="color:var(--ok)">✓ 可以发布了</span>'
               : ''}
@@ -185,12 +186,12 @@ export function boardView(snap) {
             <button type="button" class="${store.taskSort === 'order' ? 'on' : ''}" data-sort="order">按顺序</button>
             <button type="button" class="${store.taskSort === 'owner' ? 'on' : ''}" data-sort="owner">按成员</button>
           </div>
-          ${me.isLeader && !published ? `<button class="btn sm" type="button" data-go="team">★ 按人数重新拆分</button>` : ''}
-          ${published ? `<button class="btn action sm" data-action="all-prompts">${icon('copy', 12)}全部提示词</button>` : ''}
+          ${me.isLeader && !published ? `<button class="btn sm" type="button" data-action="resplit" ${project.status !== 'planning' ? 'disabled title="全员已确认，需先撤回确认才能重新拆分"' : ''}>${icon('lanes', 12)}按 ${members.length} 人重新拆分</button>` : ''}
+          ${published ? `<button class="btn action sm" type="button" data-action="all-prompts">${icon('copy', 12)}全部提示词</button>` : ''}
         </div>
       </div>
 
-      <div class="tasks">
+      <div class="tasks ${Date.now() - tasksFlashAt < 900 ? 'tasks-fresh' : ''}">
         ${sorted.map(t => taskView(snap, t, { published })).join('') || '<div class="lk-block empty">还没有子任务。组长可以在「小组」页补成员后重新拆分。</div>'}
       </div>
 
@@ -258,7 +259,7 @@ function taskActionButtons(snap, task, { published, isMine, planning }) {
   if (published) {
     return `
       <div class="actions-left">
-        <button class="btn action sm" data-action="copy-prompt" data-task-id="${esc(task.id)}">${icon('copy', 12)}复制提示词</button>
+        <button class="btn action sm" type="button" data-action="copy-prompt" data-task-id="${esc(task.id)}">${icon('copy', 12)}复制提示词</button>
         ${snap.project.repo
           ? `<a class="btn sm" href="https://github.com/${esc(snap.project.repo)}" target="_blank" rel="noreferrer noopener">${icon('github', 12)}打开仓库</a>`
           : ''}
@@ -266,18 +267,18 @@ function taskActionButtons(snap, task, { published, isMine, planning }) {
   }
   const memberButtons = [];
   if (!task.ownerId && planning) {
-    memberButtons.push(`<button class="btn action sm" data-action="claim-task" data-task-id="${esc(task.id)}">我来认领</button>`);
+    memberButtons.push(`<button class="btn action sm" type="button" data-action="claim-task" data-task-id="${esc(task.id)}">我来认领</button>`);
   } else if (isMine) {
-    if (planning) memberButtons.push(`<button class="btn sm" data-action="release-task" data-task-id="${esc(task.id)}">放开这份</button>`);
+    if (planning) memberButtons.push(`<button class="btn sm" type="button" data-action="release-task" data-task-id="${esc(task.id)}">放开这份</button>`);
   } else {
-    memberButtons.push(`<button class="btn sm" data-action="edit-task" data-task-id="${esc(task.id)}">查看这份</button>`);
+    memberButtons.push(`<button class="btn sm" type="button" data-action="edit-task" data-task-id="${esc(task.id)}">查看这份</button>`);
   }
 
   const leaderControls = [];
   if (snap.me.isLeader) {
-    leaderControls.push(`<button class="btn ghost sm" style="color:var(--action)" data-action="edit-task" data-task-id="${esc(task.id)}">编辑这份</button>`);
+    leaderControls.push(`<button class="btn ghost sm" type="button" style="color:var(--action)" data-action="edit-task" data-task-id="${esc(task.id)}">编辑这份</button>`);
     if (tasksCount(snap) > 1) {
-      leaderControls.push(`<button class="btn danger sm" data-action="delete-task" data-task-id="${esc(task.id)}">删除</button>`);
+      leaderControls.push(`<button class="btn danger sm" type="button" data-action="delete-task" data-task-id="${esc(task.id)}">删除</button>`);
     }
   }
 
@@ -295,7 +296,7 @@ function approvalView(snap) {
     return `<div class="approval">
       ${statusPill('ok', `分工已发布 ${snap.project.promptVersion || 'v1'} · 任务锁定`)}
       <div class="cta">
-        <button class="btn action sm" data-action="go-submissions">${icon('commit', 12)}看提交检查</button>
+        <button class="btn action sm" type="button" data-action="go-submissions">${icon('commit', 12)}看提交检查 →</button>
       </div>
     </div>`;
   }
@@ -327,10 +328,10 @@ function approvalView(snap) {
       }).join('')}
     </div>
     <div class="cta">
-      <button class="btn sm" data-action="toggle-my-sign" ${signDisabled ? 'disabled title="请先在上方分工板认领一份任务"' : ''}>${mySigned ? '撤回我的确认' : '我确认这份分工'}</button>
+      <button class="btn sm" type="button" data-action="toggle-my-sign" ${signDisabled ? 'disabled title="请先在上方分工板认领一份任务"' : ''}>${mySigned ? '撤回我的确认' : '我确认这份分工'}</button>
       ${signDisabled ? '<span class="tiny muted">先认领任务再确认</span>' : ''}
       ${me.isLeader
-        ? `<button class="btn primary sm" data-action="publish" ${publishReady ? '' : 'disabled'} title="${publishReady ? '' : publishHint}">★ 发布分工</button>`
+        ? `<button class="btn primary sm" type="button" data-action="publish" ${publishReady ? '' : 'disabled'} title="${publishReady ? '' : publishHint}">★ 发布分工</button>`
         : `<span class="small muted">等组长发布</span>`}
     </div>
   </div>`;
@@ -409,7 +410,7 @@ export function teamView(snap) {
           <span class="tiny muted">按当前人数重新拆一次；会清空已有的确认</span>
           <div class="right">
             ${published && me.isLeader ? `<button class="btn sm primary" type="button" data-action="start-round">${icon('refresh', 12)}开始新一轮</button>` : ''}
-            <button class="btn sm" type="button" data-action="resplit" ${project.status !== 'planning' ? 'disabled' : ''}>${icon('lanes', 12)}按 ${members.length} 人重新拆分</button>
+            <button class="btn sm" type="button" data-action="resplit" ${project.status !== 'planning' ? 'disabled title="全员已确认，需先撤回确认才能重新拆分"' : ''}>${icon('lanes', 12)}按 ${members.length} 人重新拆分</button>
           </div>
         </div>
         <div class="panel-body">
@@ -436,23 +437,27 @@ export function teamView(snap) {
       <div class="panel">
         <div class="panel-head">
           <h2>既往轮次</h2>
-          <span class="tiny muted">已归档的轮次，只读</span>
+          <span class="tiny muted">${me.isLeader ? '已归档的轮次，组长可一键回退' : '已归档的轮次，只读'}</span>
         </div>
-        ${rounds.length ? rounds.map(roundRow).join('') : '<p class="empty">还没有归档的轮次。</p>'}
+        ${rounds.length ? rounds.map(r => roundRow(r, me.isLeader)).join('') : '<p class="empty">还没有归档的轮次。</p>'}
       </div>
     </section>`;
 }
 
-function roundRow(r) {
+function roundRow(r, isLeader = false) {
   const version = r.promptVersion ? '<span>版本 ' + esc(r.promptVersion) + '</span>' : '';
   const deadlineText = r.deadline ? fmtWhen(r.deadline) : '未设置';
   const when = fmtWhen(r.archivedAt || r.publishedAt);
+  const restoreBtn = isLeader
+    ? '<button class="btn sm" type="button" data-action="restore-round" data-round-number="' + esc(r.number) + '">' + icon('back', 12) + '回退到这一轮</button>'
+    : '';
   return '<div class="round">'
     + '<div class="r-head">'
     + '<b>第 ' + esc(r.number) + ' 轮</b>'
     + '<span class="tiny faint">' + esc(when) + '</span>'
     + '<span class="grow"></span>'
     + '<span class="tiny faint">' + (r.tasks || []).length + ' 份任务 · ' + (r.submissions || []).length + ' 份提交</span>'
+    + restoreBtn
     + '</div>'
     + '<div class="r-meta">'
     + '<span>仓库 ' + esc(r.repo || '未设置') + '</span>'
@@ -527,7 +532,7 @@ export function submissionsView(snap) {
               <button class="btn action" type="submit" ${myTasks.length ? '' : 'disabled'}>${icon('commit', 12)}检查这次提交</button>
             </form>
           </div>
-        </div>` : `<div class="onboard" style="background:var(--warn-bg);border-color:var(--warn-bd);border-left-color:var(--warn)"><div class="ob-body"><b>◷ 分工还没发布</b><p class="small" style="color:var(--warn)">发布后成员才能提交。先回到分工板确认并发布。</p></div><button class="btn action sm" data-go="board">去分工板 →</button></div>`}
+        </div>` : `<div class="onboard" style="background:var(--warn-bg);border-color:var(--warn-bd);border-left-color:var(--warn)"><div class="ob-body"><b>◷ 分工还没发布</b><p class="small" style="color:var(--warn)">发布后成员才能提交。先回到分工板确认并发布。</p></div><button class="btn action sm" type="button" data-go="board">去分工板 →</button></div>`}
 
       <div class="panel">
         <div class="panel-head">
@@ -980,6 +985,23 @@ function applyApprovalUpdate(snap, data) {
   rerender();
 }
 
+async function toggleMySign(snap, btn) {
+  const isSigned = snap.stats.approvals.signed.includes(snap.me.id);
+  if (isSigned && snap.project.status === 'confirmed') {
+    const ok = await confirmModal({
+      title: '撤回确认',
+      message: '当前小组已全员确认（待发布），撤回后小组会退回草拟中状态，需重新确认后才能发布。确定撤回吗？',
+      confirmLabel: '确认撤回'
+    });
+    if (!ok) return;
+  }
+  const data = await withButtonBusy(btn, isSigned ? '撤回中…' : '确认中…', () =>
+    run(() => api.sign(snap.group.id, isSigned ? 'revoke' : 'sign'), { success: isSigned ? '已撤回确认' : '已确认分工' })
+  );
+  if (data?.approvals) applyApprovalUpdate(snap, data);
+  else { await refreshSnapshot(); rerender(); }
+}
+
 /* ── delegated events ──────────────────────────────────────── */
 
 export function bindWorkspace(root) {
@@ -993,11 +1015,7 @@ export function bindWorkspace(root) {
 
     const approve = e.target.closest('[data-approve]');
     if (approve && !approve.disabled) {
-      const snap = store.snap;
-      const isSigned = snap.stats.approvals.signed.includes(snap.me.id);
-      const data = await run(() => api.sign(snap.group.id, isSigned ? 'revoke' : 'sign'), { success: isSigned ? '已撤回' : '已确认' });
-      if (data?.approvals) applyApprovalUpdate(snap, data);
-      else { await refreshSnapshot(); rerender(); }
+      await toggleMySign(store.snap, approve);
       return;
     }
 
@@ -1015,29 +1033,29 @@ export function bindWorkspace(root) {
     if (kind === 'add-member') {
       const payload = { name: String(fd.get('name') || '').trim(), role: String(fd.get('role') || '').trim(), email: String(fd.get('email') || '').trim() };
       if (!payload.name) return toast('填一下名字', 'bad');
-      const res = await run(() => api.addMember(store.groupId, payload), { success: '已添加成员' });
+      const res = await withButtonBusy(form.querySelector('button[type="submit"]'), '添加中…', () =>
+        run(() => api.addMember(store.groupId, payload), { success: '已添加成员' })
+      );
       if (res) { form.reset(); await refreshSnapshot(); }
     }
     if (kind === 'project') {
       const deadline = fd.get('deadline') ? new Date(String(fd.get('deadline'))).toISOString() : null;
-      const res = await run(() => api.patchGroup(store.groupId, {
-        name: String(fd.get('name') || '').trim() || undefined,
-        repo: String(fd.get('repo') || '').trim(),
-        deadline
-      }), { success: '设置已保存' });
+      const res = await withButtonBusy(form.querySelector('button[type="submit"]'), '保存中…', () =>
+        run(() => api.patchGroup(store.groupId, {
+          name: String(fd.get('name') || '').trim() || undefined,
+          repo: String(fd.get('repo') || '').trim(),
+          deadline
+        }), { success: '设置已保存' })
+      );
       if (res) await refreshSnapshot();
     }
     if (kind === 'submit') {
       const payload = { taskId: String(fd.get('taskId') || ''), branch: String(fd.get('branch') || '').trim() };
       if (!payload.taskId) return toast('先选一份任务', 'bad');
-      const btn = form.querySelector('button[type="submit"]');
-      btn.disabled = true;
-      btn.textContent = '检查中…';
-      const res = await run(() => api.submit(store.groupId, payload), { success: '检查完成' });
-      btn.disabled = false;
-      btn.textContent = '检查这次提交';
+      const res = await withButtonBusy(form.querySelector('button[type="submit"]'), '检查中…', () =>
+        run(() => api.submit(store.groupId, payload), { success: '检查完成' })
+      );
       if (res) { await refreshSubmissions(); await refreshSnapshot(); }
-      else { btn.disabled = false; }
     }
     if (kind === 'chat') {
       const text = String(fd.get('text') || '').trim();
@@ -1085,9 +1103,13 @@ export function bindWorkspace(root) {
 async function handleAction(action, e) {
   const snap = store.snap;
   const gid = store.groupId;
+  const btn = e.target.closest('button');
   switch (action) {
-    case 'copy-invite':
-      return copy(snap.group.inviteCode);
+    case 'copy-invite': {
+      const ok = await copy(snap.group.inviteCode);
+      if (ok) flashButtonDone(btn);
+      return;
+    }
     case 'start-round': {
       openModal({
         title: '开始新一轮',
@@ -1100,11 +1122,19 @@ async function handleAction(action, e) {
           { label: '取消', onClick: ({ close }) => close() },
           {
             label: '开始',
+            busyLabel: '开启中…',
             kind: 'primary',
             onClick: async ({ dialog, close }) => {
               const repo = dialog.querySelector('[data-f="repo"]')?.value.trim() || '';
               const brief = dialog.querySelector('[data-f="brief"]')?.value.trim() || '';
               const rawDeadline = dialog.querySelector('[data-f="deadline"]')?.value || '';
+              const nextNum = (Array.isArray(roundsCache) && roundsCacheGroupId === gid ? roundsCache.length : (snap.rounds?.length || 0)) + 2;
+              const ok = await confirmModal({
+                title: '确认开始新一轮',
+                message: `即将归档当前这一轮的任务与提交记录，并开启第 ${nextNum} 轮${repo ? `（新仓库：${repo}）` : '（暂不设置新仓库）'}。确定开始新一轮吗？`,
+                confirmLabel: '确认开始'
+              });
+              if (!ok) return;
               const payload = { repo, brief };
               if (rawDeadline) payload.deadline = new Date(rawDeadline).toISOString();
               const res = await run(() => api.startRound(gid, payload), { success: '新一轮已开始' });
@@ -1112,38 +1142,80 @@ async function handleAction(action, e) {
               close();
               roundsCache = res.rounds || [];
               roundsCacheGroupId = gid;
+              tasksFlashAt = Date.now();
+              set({ repo: res.snapshot?.project?.repo || '', repoInfo: null, expanded: new Set() });
               if (res.snapshot) setSnap(res.snapshot);
               else await refreshSnapshot();
+              await refreshSubmissions();
             }
           }
         ]
       });
       return;
     }
+    case 'restore-round': {
+      const rawNum = e.target.closest('[data-round-number]')?.dataset.roundNumber;
+      const num = Number.parseInt(String(rawNum || ''), 10);
+      if (!Number.isFinite(num)) return;
+      const ok = await confirmModal({
+        title: `回退到第 ${num} 轮`,
+        message: `当前正在进行的这一轮会被替换，第 ${num} 轮的仓库、任务分工、确认状态与提交检查记录会完整恢复。确定回退吗？`,
+        confirmLabel: '确认回退'
+      });
+      if (!ok) return;
+      const res = await withButtonBusy(btn, '回退中…', () =>
+        run(() => api.restoreRound(gid, num), { success: `已回退到第 ${num} 轮` })
+      );
+      if (!res) return;
+      roundsCache = res.rounds || [];
+      roundsCacheGroupId = gid;
+      tasksFlashAt = Date.now();
+      set({ repo: res.snapshot?.project?.repo || '', repoInfo: null, expanded: new Set() });
+      if (res.snapshot) setSnap(res.snapshot);
+      else await refreshSnapshot();
+      await refreshSubmissions();
+      return;
+    }
     case 'resplit': {
-      const res = await run(() => api.split(gid), { success: '已重新拆分' });
-      if (res) { setSnap(res); rerender(); }
+      const claimedCount = snap.tasks.filter(t => Boolean(t.ownerId)).length;
+      const signedCount = snap.stats.approvals.signed.length;
+      const msg = (claimedCount > 0 || signedCount > 0)
+        ? `当前已有 ${claimedCount} 份任务被认领${signedCount ? `、${signedCount} 人已确认` : ''}。按 ${snap.members.length} 人重新拆分会覆盖现有子任务并清空认领与确认记录，确定重新拆分吗？`
+        : `将按当前 ${snap.members.length} 人重新生成子任务，覆盖现有子任务内容。确定重新拆分吗？`;
+      const ok = await confirmModal({ title: '按人数重新拆分', message: msg, confirmLabel: '重新拆分' });
+      if (!ok) return;
+      const res = await withButtonBusy(btn, '拆分中…', () => run(() => api.split(gid)));
+      if (res) {
+        tasksFlashAt = Date.now();
+        setSnap(res);
+        rerender();
+        toast(`已按 ${res.members.length} 人重新拆分为 ${res.tasks.length} 份任务`);
+        if (store.view === 'team') {
+          flashButtonDone(document.querySelector('[data-action="resplit"]'), '✓ 已重新拆分', 1400);
+        }
+      }
       return;
     }
     case 'remove-member': {
       const mid = e.target.closest('[data-member-id]').dataset.memberId;
       const ok = await confirmModal({ title: '移除成员', message: '移除后这位成员的任务会转给组长。确定吗？', confirmLabel: '移除', danger: true });
       if (!ok) return;
-      const res = await run(() => api.removeMember(gid, mid), { success: '已移除' });
+      const res = await withButtonBusy(btn, '移除中…', () =>
+        run(() => api.removeMember(gid, mid), { success: '已移除' })
+      );
       if (res) { await refreshSnapshot(); rerender(); }
       return;
     }
     case 'toggle-my-sign': {
-      const isSigned = snap.stats.approvals.signed.includes(snap.me.id);
-      const data = await run(() => api.sign(gid, isSigned ? 'revoke' : 'sign'), { success: isSigned ? '已撤回' : '已确认' });
-      if (data?.approvals) applyApprovalUpdate(snap, data);
-      else { await refreshSnapshot(); rerender(); }
+      await toggleMySign(snap, btn);
       return;
     }
     case 'publish': {
       const ok = await confirmModal({ title: '发布分工', message: '发布后任务锁定，每份任务会生成成员提示词。确定发布吗？', confirmLabel: '发布' });
       if (!ok) return;
-      const res = await run(() => api.publish(gid), { success: '已发布' });
+      const res = await withButtonBusy(btn, '发布中…', () =>
+        run(() => api.publish(gid), { success: '已发布' })
+      );
       if (res) {
         setSnap(res.snapshot); rerender();
         showPromptModal(res.prompts, res.protocol, res.version);
@@ -1152,13 +1224,15 @@ async function handleAction(action, e) {
     }
     case 'copy-prompt': {
       const tid = e.target.closest('[data-task-id]').dataset.taskId;
-      const data = await run(() => api.prompts(gid), { quiet: true });
+      const data = await withButtonBusy(btn, '读取中…', () => run(() => api.prompts(gid), { quiet: true }));
       const prompt = data?.prompts?.find(p => p.taskId === tid);
-      if (prompt) copy(prompt.text); else toast('提示词还没生成', 'bad');
+      if (prompt) {
+        if (await copy(prompt.text)) flashButtonDone(btn);
+      } else toast('提示词还没生成', 'bad');
       return;
     }
     case 'all-prompts': {
-      const data = await run(() => api.prompts(gid), { quiet: true });
+      const data = await withButtonBusy(btn, '读取中…', () => run(() => api.prompts(gid), { quiet: true }));
       if (!data) return;
       showPromptModal(data.prompts, data.protocol, data.version);
       return;
@@ -1166,7 +1240,9 @@ async function handleAction(action, e) {
     case 'claim-task': {
       const tid = e.target.closest('[data-task-id]')?.dataset.taskId;
       if (!tid) return;
-      const res = await run(() => api.claimTask(gid, tid), { success: '已认领' });
+      const res = await withButtonBusy(btn, '认领中…', () =>
+        run(() => api.claimTask(gid, tid), { success: '已认领' })
+      );
       if (res?.snapshot) setSnap(res.snapshot);
       else if (res) await refreshSnapshot();
       return;
@@ -1174,7 +1250,17 @@ async function handleAction(action, e) {
     case 'release-task': {
       const tid = e.target.closest('[data-task-id]')?.dataset.taskId;
       if (!tid) return;
-      const res = await run(() => api.releaseTask(gid, tid), { success: '已放开' });
+      if (snap.stats.approvals.signed.length > 0) {
+        const ok = await confirmModal({
+          title: '放开任务',
+          message: '放开任务会同步清空本轮已有的确认记录，之后需要重新确认。确定放开这份任务吗？',
+          confirmLabel: '确认放开'
+        });
+        if (!ok) return;
+      }
+      const res = await withButtonBusy(btn, '放开中…', () =>
+        run(() => api.releaseTask(gid, tid), { success: '已放开' })
+      );
       if (res?.snapshot) setSnap(res.snapshot);
       else if (res) await refreshSnapshot();
       return;
@@ -1189,7 +1275,9 @@ async function handleAction(action, e) {
       const tid = e.target.closest('[data-task-id]').dataset.taskId;
       const ok = await confirmModal({ title: '删除任务', message: '删除后这份任务不再出现在分工里。确定吗？', confirmLabel: '删除', danger: true });
       if (!ok) return;
-      const res = await run(() => api.deleteTask(gid, tid), { success: '已删除' });
+      const res = await withButtonBusy(btn, '删除中…', () =>
+        run(() => api.deleteTask(gid, tid), { success: '已删除' })
+      );
       if (res) { await refreshSnapshot(); rerender(); }
       return;
     }
@@ -1198,14 +1286,20 @@ async function handleAction(action, e) {
       return;
     case 'save-repo': {
       const value = document.getElementById('repo-input')?.value.trim() || '';
-      const res = await run(() => api.setRepo(gid, value), { success: '仓库已保存' });
-      if (res) { set({ repo: value }); await refreshSnapshot(); }
+      const res = await withButtonBusy(btn, '保存中…', () =>
+        run(() => api.setRepo(gid, value), { success: '仓库已保存' })
+      );
+      if (res) {
+        set({ repo: value });
+        await refreshSnapshot();
+        flashButtonDone(document.querySelector('[data-action="save-repo"]'), '✓ 已保存');
+      }
       return;
     }
     case 'load-repo': {
       const status = document.getElementById('repo-status');
       if (status) status.textContent = '校验中…';
-      const res = await run(() => api.repo(gid), { quiet: true });
+      const res = await withButtonBusy(btn, '校验中…', () => run(() => api.repo(gid), { quiet: true }));
       if (!res) return;
       if (res.repo) {
         set({ repoInfo: res.repo, repo: res.repo.owner + '/' + res.repo.repo });
@@ -1221,7 +1315,9 @@ async function handleAction(action, e) {
     }
     case 'recheck': {
       const sid = e.target.closest('[data-sub-id]').dataset.subId;
-      const res = await run(() => api.recheck(gid, sid), { success: '已重新检查' });
+      const res = await withButtonBusy(btn, '重查中…', () =>
+        run(() => api.recheck(gid, sid), { success: '已重新检查' })
+      );
       if (res) { await refreshSubmissions(); await refreshSnapshot(); }
       return;
     }
@@ -1248,13 +1344,15 @@ export function showPromptModal(prompts, protocol, version) {
       <pre class="tiny" style="margin:0;white-space:pre-wrap;max-height:170px;overflow:auto;color:var(--ink-2);font-family:var(--mono);line-height:1.7">${esc(protocol || '')}</pre>
     </div>`;
   const { dialog } = openModal({ title: '成员提示词', sub: version ? `版本 ${version}` : '', body, actions: [{ label: '关闭', kind: 'primary', onClick: ({ close }) => close() }] });
-  dialog.addEventListener('click', e => {
+  dialog.addEventListener('click', async e => {
     const b = e.target.closest('[data-copy-p]');
     if (b) {
       const p = prompts.find(x => x.taskId === b.dataset.copyP);
-      if (p) copy(p.text);
+      if (p && await copy(p.text)) flashButtonDone(b);
+      return;
     }
-    if (e.target.closest('[data-copy-protocol]')) copy(protocol || '');
+    const protoBtn = e.target.closest('[data-copy-protocol]');
+    if (protoBtn && await copy(protocol || '')) flashButtonDone(protoBtn);
   });
 }
 
