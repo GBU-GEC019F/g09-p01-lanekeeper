@@ -1,5 +1,12 @@
 # TeamWork LaneKeeper
 
+- 项目团队：NULL 5（课程网站小组目录编号 G09），GBU GEC019F《Building Agentic AI Products with Vibe Coding》，Fall 2026
+- 课程期末项目
+- 源码（本仓库）：<https://github.com/GBU-GEC019F/g09-p01-lanekeeper>
+- 使用走查（GitHub Pages）：<https://gbu-gec019f.github.io/g09-p01-lanekeeper/>
+- 开发仓库：<https://github.com/windymaker/TeamWork-LaneKeeper>
+- 在线演示：没有。LaneKeeper 需要 Node.js 服务器，数据保存在服务器本地的 JSON 文件里，GitHub Pages 只能托管静态页面，所以 Pages 上放的是使用走查页。
+
 小组作业管家。把一份作业要求拆成每个人负责的子任务，全员确认后发布，每份任务带文件边界与一段可直接粘贴给 AI 的提示词；成员提交到公开仓库后自动核对缺口，临近截止时提醒。
 
 这是一个**能直接上线运行的完整网页**：自带账号、小组、分工、确认、发布、对话、提交检查、截止提醒，数据保存在服务器本地。需要接外部能力时（真 LLM、GitHub 只读令牌），按 `.env.example` 填三项配置即可。
@@ -32,7 +39,7 @@ TeamWork LaneKeeper
 GitHub      公开仓库匿名读取
 ```
 
-浏览器打开 `http://127.0.0.1:8787`，注册第一个账号，新建小组 —— **第一个注册并登录小组的人就是组长**。
+浏览器打开 `http://127.0.0.1:8787`，用账号名和密码登录。当前版本默认关闭公开注册，第一次使用前要先准备账号，见下一节。登录后新建小组，**创建小组的人就是这个小组的组长**。
 
 停止：`Ctrl + C`（会把内存里的数据写回 `data/`）。
 
@@ -40,9 +47,35 @@ GitHub      公开仓库匿名读取
 
 ## 二、第一次使用（组长）
 
-1. 打开首页 → 注册 → 「新建小组」。填小组名、粘贴作业要求、选截止时间、填计划人数。
-2. 进入「小组」页，把邀请码发给组员；组员注册时选「加入小组」并填邀请码。
-   - 也可以由组长直接代填成员名字与邮箱（邮箱可留空），先占位。
+当前版本默认关闭公开注册：`server/config.js` 里 `ALLOW_PUBLIC_REGISTER` 的默认值是 `false`，`.env.example` 里也是 `false`。登录页只有“账号名”和“密码”，没有注册入口。关闭注册时，`POST /api/auth/register` 返回“新用户注册已关闭，请联系管理员获取账号”。程序不会自动创建初始账号，`data/` 里也没有预置账号。
+
+本地第一次使用：
+
+1. 把 `.env.example` 复制为 `.env`。Windows 上双击 `start.cmd` 时，如果还没有 `.env`，它会自动复制一份。
+2. 在 `.env` 里把 `ALLOW_PUBLIC_REGISTER=false` 改成 `ALLOW_PUBLIC_REGISTER=true`，重新启动服务器。
+3. 页面上没有注册表单，用接口创建第一个账号。账号名 1 到 64 个字符、不能有空格；密码至少 8 位。
+
+   macOS / Linux：
+
+   ```bash
+   curl -X POST http://127.0.0.1:8787/api/auth/register -H "Content-Type: application/json" -d '{"name":"组长","account":"leader","password":"至少8位的密码"}'
+   ```
+
+   Windows PowerShell：
+
+   ```powershell
+   $body = @{ name = "组长"; account = "leader"; password = "至少8位的密码" } | ConvertTo-Json
+   Invoke-RestMethod -Method Post -Uri http://127.0.0.1:8787/api/auth/register -ContentType "application/json; charset=utf-8" -Body ([System.Text.Encoding]::UTF8.GetBytes($body))
+   ```
+
+4. 创建完成后，把 `ALLOW_PUBLIC_REGISTER` 改回 `false` 并重启，再到登录页用这个账号名和密码登录。
+5. 组员也需要各自的账号。组长可以在小组里按账号名添加成员；如果这个账号名还不存在，系统只建立一个待认领账号。待认领账号没有密码，不能登录，要等本人通过注册接口设置密码后才能登录。因此给组员开账号时，也要临时打开公开注册。
+
+然后按下面的流程使用：
+
+1. 登录后，在「选择小组」页点「新建小组」。填小组名、粘贴作业要求、选截止时间、填计划人数。
+2. 进入「小组」页，把邀请码发给组员；组员登录后，在「选择小组」页点「加入小组」并填邀请码。
+   - 也可以由组长直接代填成员名字与账号名（账号名可留空），先占位。
 3. 人数齐了，点「按 N 人重新拆分」。系统按作业要求里的能力域（界面 / 接口 / 管家 / 提交检查 / 合并文档）生成对应数量的子任务，每份都有负责人、文件边界和验收清单。
 4. 每个人打开「分工板」，点开自己那份核对，点「我确认这份分工」。
 5. 全员确认后，组长点「发布分工」。任务锁定，系统生成每人一份提示词。
@@ -86,6 +119,8 @@ TeamWork-LaneKeeper/
 │   ├── test.mjs               端到端接口测试
 │   └── demo-shot.mjs          造一份示例小组，用于截图（开发用）
 ├── harness/                   Python / FastAPI 后端与任务助手服务（完整源码、部署与测试，详见 harness/README.md）
+├── shots/                     界面截图
+├── index.html                 GitHub Pages 使用走查页
 └── data/                      运行后生成，保存所有数据
 ```
 
@@ -174,3 +209,19 @@ python3 -m venv .venv
 ```
 
 详细配置、管理员初始化与接口文档见 [harness/README.md](harness/README.md) 与 [harness/docs/API.md](harness/docs/API.md)。
+
+
+---
+
+## 九、来源与署名
+
+- Node 工作台（`server/`、`public/`）没有第三方运行依赖。`package.json` 的 `dependencies` 为空，前端没有引用外部 CDN、字体或图标库。
+- 仓库内的 Python / FastAPI 后端 `harness/` 使用这些包（见 [`harness/pyproject.toml`](harness/pyproject.toml)）：fastapi、openai-agents、pydantic-settings、pypdf、python-docx、python-multipart、tzdata、uvicorn、websockets。开发依赖：httpx、pytest、ruff。许可见各项目。
+- `shots/` 里的截图来自本项目自己的界面。
+- 开发仓库：<https://github.com/windymaker/TeamWork-LaneKeeper>。本仓库是小组 NULL 5 为课程发布整理的版本。
+
+## 十、小组成员
+
+NULL 5（G09）：[@sssQi198](https://github.com/sssQi198)、[@xiaoba084](https://github.com/xiaoba084)、[@FenggangHuang](https://github.com/FenggangHuang)、[@windymaker](https://github.com/windymaker)、[@BZXHG](https://github.com/BZXHG)。
+
+小组团队：<https://github.com/orgs/GBU-GEC019F/teams/null-5/members>

@@ -1,0 +1,101 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>TeamWork LaneKeeper · 使用走查</title>
+<style>
+  body { margin: 0; font-family: -apple-system, "Segoe UI", "PingFang SC", "Microsoft YaHei", Arial, sans-serif; color: #1d1d1f; background: #f6f6f4; line-height: 1.7; }
+  main { max-width: 880px; margin: 0 auto; padding: 40px 20px 80px; }
+  h1 { font-size: 32px; margin: 0 0 8px; }
+  h2 { font-size: 22px; margin-top: 44px; border-top: 1px solid #ddd; padding-top: 24px; }
+  .lead { font-size: 18px; color: #444; }
+  .note { background: #fff7e0; border: 1px solid #ecd9a0; padding: 10px 14px; border-radius: 6px; }
+  figure { margin: 20px 0; }
+  img { width: 100%; border: 1px solid #ddd; border-radius: 6px; background: #fff; }
+  figcaption { color: #666; font-size: 14px; margin-top: 6px; }
+  code { background: #ececea; padding: 1px 5px; border-radius: 4px; }
+  pre { background: #1f1f1f; color: #eee; padding: 14px; border-radius: 6px; overflow-x: auto; }
+  pre code { background: transparent; padding: 0; color: inherit; }
+  ol li, ul li { margin: 6px 0; }
+</style>
+</head>
+<body>
+<main>
+  <h1>TeamWork LaneKeeper</h1>
+  <p class="lead">小组作业管家：把一份作业要求拆成每个人负责的子任务，全员确认后发布，提交后自动核对缺漏。</p>
+  <p>项目团队：NULL 5（G09）· GBU GEC019F · Fall 2026 · 课程期末项目</p>
+  <p>源码：<a href="https://github.com/GBU-GEC019F/g09-p01-lanekeeper">GBU-GEC019F/g09-p01-lanekeeper</a>　开发仓库：<a href="https://github.com/windymaker/TeamWork-LaneKeeper">windymaker/TeamWork-LaneKeeper</a></p>
+
+  <h2>为什么需要后端</h2>
+  <p>LaneKeeper 由 Node.js 服务器提供页面和接口。账号、小组、任务、确认记录和对话都保存在服务器本地的 <code>data/</code> 目录里。GitHub Pages 只能托管静态文件，不能运行这个服务器，所以本页用截图和步骤说明使用过程，不提供在线演示。</p>
+
+  <h2>本地运行</h2>
+  <p>需要 Node.js 18.17 或更高版本。Node 工作台没有第三方依赖，不需要 <code>npm install</code>。</p>
+  <pre><code>git clone https://github.com/GBU-GEC019F/g09-p01-lanekeeper.git
+cd g09-p01-lanekeeper
+node server/index.js</code></pre>
+  <p>Windows 也可以双击 <code>start.cmd</code>。然后在浏览器打开 <code>http://127.0.0.1:8787</code>。</p>
+
+  <h3>第一次使用：先准备一个能登录的账号</h3>
+  <p>当前版本默认关闭公开注册（<code>ALLOW_PUBLIC_REGISTER</code> 默认为 <code>false</code>）。登录页只有“账号名”和“密码”，没有注册入口。关闭注册时，<code>POST /api/auth/register</code> 会拒绝新账号，提示“新用户注册已关闭，请联系管理员获取账号”。程序也不会自动创建初始账号。</p>
+  <p>本地第一次使用时，按下面做：</p>
+  <ol>
+    <li>把 <code>.env.example</code> 复制为 <code>.env</code>（Windows 上双击 <code>start.cmd</code> 时，如果还没有 <code>.env</code>，它会自动复制一份）。</li>
+    <li>在 <code>.env</code> 里把 <code>ALLOW_PUBLIC_REGISTER=false</code> 改成 <code>ALLOW_PUBLIC_REGISTER=true</code>，然后重新启动服务器。</li>
+    <li>页面上没有注册表单，所以用接口创建第一个账号。账号名 1 到 64 个字符、不能有空格，密码至少 8 位。例如：</li>
+  </ol>
+  <pre><code>curl -X POST http://127.0.0.1:8787/api/auth/register -H "Content-Type: application/json" -d '{"name":"组长","account":"leader","password":"至少8位的密码"}'</code></pre>
+  <p>Windows PowerShell 可以用：</p>
+  <pre><code>$body = @{ name = "组长"; account = "leader"; password = "至少8位的密码" } | ConvertTo-Json
+Invoke-RestMethod -Method Post -Uri http://127.0.0.1:8787/api/auth/register -ContentType "application/json; charset=utf-8" -Body ([System.Text.Encoding]::UTF8.GetBytes($body))</code></pre>
+  <ol start="4">
+    <li>创建完成后，把 <code>ALLOW_PUBLIC_REGISTER</code> 改回 <code>false</code> 并重启。之后在登录页用这个账号名和密码登录。创建小组的人就是这个小组的组长。</li>
+    <li>组员也需要各自的账号。组长登录后可以在小组里按账号名添加成员：如果这个账号名还不存在，系统只建立一个待认领账号，它没有密码，不能登录。待认领账号要变成能登录的账号，仍然要调用注册接口，所以添加组员账号时也要临时打开公开注册。</li>
+  </ol>
+
+  <h2>使用走查</h2>
+
+  <h3>1. 登录</h3>
+  <figure>
+    <img src="shots/login.png" alt="TeamWork LaneKeeper 登录页">
+    <figcaption>登录页。当前版本用账号名和密码登录。这张截图里的输入框标签还写着“邮箱”，当前界面已改为“账号名”。</figcaption>
+  </figure>
+
+  <h3>2. 建组并拆分任务</h3>
+  <p>登录后，组长在“选择小组”页新建小组，粘贴作业要求，设置截止时间和计划人数。组员用自己的账号登录后，在同一页选择“加入小组”并填写邀请码。人数齐了以后，组长按人数重新拆分子任务。</p>
+
+  <h3>3. 确认并发布分工</h3>
+  <figure>
+    <img src="shots/board.png" alt="已发布并锁定的分工板">
+    <figcaption>分工板。每张卡片有负责人、任务说明、可修改的文件范围和验收项。图中这一轮已发布并锁定。</figcaption>
+  </figure>
+  <ol>
+    <li>每个人打开分工板，核对分给自己的任务，点“我确认这份分工”。</li>
+    <li>全员确认后，组长发布分工。任务锁定。</li>
+    <li>每个人复制自己的提示词，交给自己使用的 AI 工具。</li>
+  </ol>
+
+  <h3>4. 提交并核对</h3>
+  <p>成员把分支推到小组的公开仓库。在“提交”页选择任务并填写分支名，系统读取提交，对照文件范围和验收清单，标出缺少的文件和越界修改。</p>
+
+  <h3>5. 对话、管家与提醒</h3>
+  <p>小组可以在“对话”里交流，并 @管家 询问进度。没有配置模型密钥时，管家用规则引擎，根据真实的确认和提交记录回答。截止前 72、24、6、1 小时会提醒。组长可以开启新一轮，也可以回退到历史轮次。</p>
+
+  <h2>可以自己试的一项操作</h2>
+  <p>本地启动并按上面的方法准备好账号后，用账号名和密码登录，打开一个已发布小组的分工板，点开一份任务，查看它的负责人、文件范围和验收清单。</p>
+
+  <h2>来源与署名</h2>
+  <ul>
+    <li>本项目由小组 NULL 5 开发。开发仓库是 <a href="https://github.com/windymaker/TeamWork-LaneKeeper">windymaker/TeamWork-LaneKeeper</a>。</li>
+    <li>Node 工作台（<code>server/</code>、<code>public/</code>）没有第三方运行依赖，<code>package.json</code> 的 <code>dependencies</code> 为空。前端没有引用外部 CDN、字体或图标库。</li>
+    <li>仓库里的 Python / FastAPI 后端 <code>harness/</code> 使用这些包：fastapi、openai-agents、pydantic-settings、pypdf、python-docx、python-multipart、tzdata、uvicorn、websockets。开发依赖是 httpx、pytest、ruff。许可见各项目。</li>
+    <li>本页的两张截图来自本项目自己的界面（<code>shots/</code>）。</li>
+  </ul>
+
+  <h2>小组成员</h2>
+  <p><a href="https://github.com/sssQi198">@sssQi198</a>、<a href="https://github.com/xiaoba084">@xiaoba084</a>、<a href="https://github.com/FenggangHuang">@FenggangHuang</a>、<a href="https://github.com/windymaker">@windymaker</a>、<a href="https://github.com/BZXHG">@BZXHG</a></p>
+  <p>小组团队：<a href="https://github.com/orgs/GBU-GEC019F/teams/null-5/members">NULL 5</a></p>
+</main>
+</body>
+</html>
